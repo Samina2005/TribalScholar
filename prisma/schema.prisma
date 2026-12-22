@@ -1,0 +1,355 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  STUDENT
+  DISTRICT_ADMIN
+  STATE_ADMIN
+  SUPER_ADMIN
+}
+
+enum SchemeType {
+  PRE_MATRIC   // Class 9-10 (hostellers & day scholars)
+  POST_MATRIC  // Class 11+ / college (full course)
+  TOP_CLASS    // Govt-notified elite institutions
+  NFST         // National Fellowship for ST (M.Phil/PhD)
+  NOS          // National Overseas Scholarship (Masters/PhD abroad)
+}
+
+enum ApplicationStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  DISBURSED
+}
+
+enum DocumentType {
+  AADHAAR_CARD
+  INCOME_CERTIFICATE
+  CASTE_CERTIFICATE
+  DOMICILE_CERTIFICATE
+  MARK_SHEET
+  ADMISSION_LETTER
+  BANK_PASSBOOK
+  PASSPORT
+  VISA_COPY
+  RESEARCH_PROPOSAL
+  ACCEPTANCE_LETTER
+  PHOTOGRAPH
+  OTHER
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  FAILED
+  OVERRIDDEN
+}
+
+enum NotificationType {
+  APPLICATION_SUBMITTED
+  STATUS_CHANGED
+  DOCUMENT_REQUIRED
+  DOCUMENT_VERIFIED
+  APPROVED
+  REJECTED
+  DISBURSED
+  DEADLINE_REMINDER
+  GENERAL
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+enum Disability {
+  NONE
+  VISUAL
+  HEARING
+  LOCOMOTOR
+  INTELLECTUAL
+  OTHER
+}
+
+// ─── Models ───────────────────────────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  phone        String?  @unique
+  passwordHash String
+  role         UserRole @default(STUDENT)
+  name         String
+  isActive     Boolean  @default(true)
+
+  // Admin jurisdiction (null for students)
+  state    String?
+  district String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  studentProfile StudentProfile?
+  applications   Application[]
+  notifications  Notification[]
+
+  @@map("users")
+}
+
+model StudentProfile {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Personal
+  aadhaarNumber        String?    @unique
+  dateOfBirth          DateTime?
+  gender               Gender?
+  disability           Disability @default(NONE)
+  disabilityPercentage Int?
+
+  // Address
+  addressLine1 String?
+  addressLine2 String?
+  city         String?
+  district     String?
+  state        String?
+  pincode      String?
+
+  // Caste / category
+  category        String?
+  casteCategory   String?
+  casteCertNumber String?
+
+  // Income
+  annualFamilyIncome Float?
+  incomeCertNumber   String?
+
+  // Academic
+  currentInstitution String?
+  courseName         String?
+  courseYear         Int?
+  boardUniversity    String?
+  lastExamPercentage Float?
+  hosteller          Boolean @default(false)
+
+  // Bank details for disbursement
+  bankName          String?
+  bankAccountNumber String?
+  ifscCode          String?
+  bankBranchName    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("student_profiles")
+}
+
+model Scheme {
+  id          String     @id @default(cuid())
+  type        SchemeType @unique
+  name        String
+  description String
+
+  // Eligibility criteria
+  minClass          Int?
+  maxClass          Int?
+  minAge            Int?
+  maxAge            Int?
+  maxAnnualIncome   Float?
+  minPercentage     Float?
+  applicableGenders String? // JSON array of Gender values; null = all genders
+  hostellersOnly    Boolean @default(false)
+
+  // Financial benefits
+  maintenanceAllowance Float?
+  tuitionFee           Float?
+  otherAllowances      String? // JSON: { "book_allowance": 1500, ... }
+
+  // Application window
+  applicationOpenDate  DateTime?
+  applicationCloseDate DateTime?
+
+  // JSON array of DocumentType enum values
+  requiredDocuments String
+
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  applications Application[]
+
+  @@map("schemes")
+}
+
+model Application {
+  id       String @id @default(cuid())
+  userId   String
+  schemeId String
+
+  user   User   @relation(fields: [userId], references: [id])
+  scheme Scheme @relation(fields: [schemeId], references: [id])
+
+  status      ApplicationStatus @default(DRAFT)
+  referenceNo String?           @unique
+
+  // Snapshot of fields at time of application
+  institution  String?
+  courseName   String?
+  courseYear   Int?
+  annualIncome Float?
+
+  // NOS-specific
+  countryOfStudy   String?
+  universityAbroad String?
+
+  // NFST-specific
+  researchTopic  String?
+  supervisorName String?
+
+  // Admin review
+  reviewedBy    String?
+  reviewedAt    DateTime?
+  reviewRemarks String?
+
+  submittedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  documents     ApplicationDocument[]
+  verifications Verification[]
+  statusHistory ApplicationStatusHistory[]
+  sanction      Sanction?
+  disbursements Disbursement[]
+
+  @@unique([userId, schemeId])
+  @@map("applications")
+}
+
+model Document {
+  id         String       @id @default(cuid())
+  userId     String
+  type       DocumentType
+  fileName   String
+  fileUrl    String
+  fileSize   Int
+  mimeType   String
+  uploadedAt DateTime     @default(now())
+
+  applications  ApplicationDocument[]
+  verifications Verification[]
+
+  @@map("documents")
+}
+
+model ApplicationDocument {
+  id            String @id @default(cuid())
+  applicationId String
+  documentId    String
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  document    Document    @relation(fields: [documentId], references: [id])
+
+  attachedAt DateTime @default(now())
+
+  @@unique([applicationId, documentId])
+  @@map("application_documents")
+}
+
+model Verification {
+  id            String  @id @default(cuid())
+  applicationId String
+  documentId    String?
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  document    Document?   @relation(fields: [documentId], references: [id])
+
+  verificationType String             // "AADHAAR" | "INCOME" | "CASTE" | "DOMICILE" | "DOCUMENT"
+  status           VerificationStatus @default(PENDING)
+
+  apiResponse    String?   // JSON from mock gov API
+  verifiedAt     DateTime?
+  verifiedBy     String?
+  overrideReason String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("verifications")
+}
+
+model Sanction {
+  id            String @id @default(cuid())
+  applicationId String @unique
+
+  application Application @relation(fields: [applicationId], references: [id])
+
+  sanctionedBy      String
+  sanctionedAt      DateTime @default(now())
+  amount            Float
+  sanctionLetterUrl String?
+  remarks           String?
+
+  @@map("sanctions")
+}
+
+model Disbursement {
+  id            String @id @default(cuid())
+  applicationId String
+
+  application Application @relation(fields: [applicationId], references: [id])
+
+  amount         Float
+  transactionRef String?
+  disbursedAt    DateTime @default(now())
+  disbursedBy    String
+  remarks        String?
+
+  @@map("disbursements")
+}
+
+model ApplicationStatusHistory {
+  id            String @id @default(cuid())
+  applicationId String
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  fromStatus ApplicationStatus?
+  toStatus   ApplicationStatus
+  changedBy  String
+  remarks    String?
+  changedAt  DateTime @default(now())
+
+  @@map("application_status_history")
+}
+
+model Notification {
+  id     String @id @default(cuid())
+  userId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type          NotificationType
+  title         String
+  message       String
+  isRead        Boolean   @default(false)
+  readAt        DateTime?
+  applicationId String?
+
+  createdAt DateTime @default(now())
+
+  @@map("notifications")
+}
